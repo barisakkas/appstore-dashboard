@@ -78,7 +78,7 @@ npm run dev
   - In Next.js, set headers in `next.config.mjs` or per route response.
 
 **Notes**:
-Our product is also single domain at work and we don't have CORS enabled, but can be configured via known domains as
+Our product is also single domain at work and we don't have CORS enabled, but can be configured via known domains as described above
 
 ### XSS and CSRF (documentation)
 
