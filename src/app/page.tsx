@@ -1,113 +1,190 @@
-import Image from "next/image";
+"use client";
+
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  keepPreviousData,
+} from "@tanstack/react-query";
+import { DataGrid, GridColDef, GridRenderCellParams } from "@mui/x-data-grid";
+import { useEffect, useMemo, useState } from "react";
+import type { AppSubmission } from "@/lib/types";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/lib/storage";
+
+interface ApiListResponse {
+  data: AppSubmission[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+async function fetchApps(params: {
+  page: number;
+  pageSize: number;
+  search: string;
+  status?: string;
+}) {
+  const qs = new URLSearchParams({
+    page: String(params.page),
+    pageSize: String(params.pageSize),
+    ...(params.search ? { search: params.search } : {}),
+    ...(params.status ? { status: params.status } : {}),
+  });
+  const res = await fetch(`/api/apps?${qs.toString()}`);
+  if (!res.ok) throw new Error("Failed to load");
+  return (await res.json()) as ApiListResponse;
+}
+
+async function patchApp(id: string, action: "approve" | "reject" | "flag") {
+  const res = await fetch(`/api/apps/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  });
+  if (!res.ok) throw new Error("Failed to update");
+  return (await res.json()) as AppSubmission;
+}
 
 export default function Home() {
+  const qc = useQueryClient();
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(() =>
+    safeLocalStorageGet<number>("pageSize", 10)
+  );
+  const [search, setSearch] = useState(() =>
+    safeLocalStorageGet<string>("search", "")
+  );
+  const [status, setStatus] = useState<string | undefined>(() =>
+    safeLocalStorageGet<string | undefined>("status", undefined)
+  );
+
+  useEffect(() => {
+    safeLocalStorageSet("pageSize", pageSize);
+  }, [pageSize]);
+  useEffect(() => {
+    const handle = setTimeout(() => safeLocalStorageSet("search", search), 300);
+    return () => clearTimeout(handle);
+  }, [search]);
+  useEffect(() => {
+    safeLocalStorageSet("status", status);
+  }, [status]);
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["apps", { page: page + 1, pageSize, search, status }],
+    queryFn: () => fetchApps({ page: page + 1, pageSize, search, status }),
+    placeholderData: keepPreviousData,
+  });
+
+  const mutation = useMutation({
+    mutationFn: ({
+      id,
+      action,
+    }: {
+      id: string;
+      action: "approve" | "reject" | "flag";
+    }) => patchApp(id, action),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["apps"] });
+    },
+  });
+
+  const columns = useMemo<GridColDef<AppSubmission>[]>(
+    () => [
+      { field: "name", headerName: "Name", flex: 1 },
+      { field: "description", headerName: "Description", flex: 2 },
+      { field: "status", headerName: "Status", width: 140 },
+      {
+        field: "submittedAt",
+        headerName: "Submitted",
+        width: 180,
+        renderCell: (params: GridRenderCellParams<AppSubmission>) =>
+          new Date(params.row.submittedAt).toLocaleString(),
+      },
+      {
+        field: "actions",
+        headerName: "Actions",
+        width: 260,
+        renderCell: (params: GridRenderCellParams<AppSubmission>) => (
+          <div className="flex gap-2">
+            <button
+              className="px-2 py-1 rounded bg-green-600 text-white"
+              onClick={() =>
+                mutation.mutate({ id: params.row.id, action: "approve" })
+              }
+            >
+              Approve
+            </button>
+            <button
+              className="px-2 py-1 rounded bg-red-600 text-white"
+              onClick={() =>
+                mutation.mutate({ id: params.row.id, action: "reject" })
+              }
+            >
+              Reject
+            </button>
+            <button
+              className="px-2 py-1 rounded bg-yellow-500 text-white"
+              onClick={() =>
+                mutation.mutate({ id: params.row.id, action: "flag" })
+              }
+            >
+              Flag
+            </button>
+          </div>
+        ),
+      },
+    ],
+    [mutation]
+  );
+
   return (
-    <main className="flex min-h-screen flex-col items-center justify-between p-24">
-      <div className="z-10 w-full max-w-5xl items-center justify-between font-mono text-sm lg:flex">
-        <p className="fixed left-0 top-0 flex w-full justify-center border-b border-gray-300 bg-gradient-to-b from-zinc-200 pb-6 pt-8 backdrop-blur-2xl dark:border-neutral-800 dark:bg-zinc-800/30 dark:from-inherit lg:static lg:w-auto  lg:rounded-xl lg:border lg:bg-gray-200 lg:p-4 lg:dark:bg-zinc-800/30">
-          Get started by editing&nbsp;
-          <code className="font-mono font-bold">src/app/page.tsx</code>
-        </p>
-        <div className="fixed bottom-0 left-0 flex h-48 w-full items-end justify-center bg-gradient-to-t from-white via-white dark:from-black dark:via-black lg:static lg:size-auto lg:bg-none">
-          <a
-            className="pointer-events-none flex place-items-center gap-2 p-8 lg:pointer-events-auto lg:p-0"
-            href="https://vercel.com?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            By{" "}
-            <Image
-              src="/vercel.svg"
-              alt="Vercel Logo"
-              className="dark:invert"
-              width={100}
-              height={24}
-              priority
-            />
-          </a>
-        </div>
-      </div>
-
-      <div className="relative z-[-1] flex place-items-center before:absolute before:h-[300px] before:w-full before:-translate-x-1/2 before:rounded-full before:bg-gradient-radial before:from-white before:to-transparent before:blur-2xl before:content-[''] after:absolute after:-z-20 after:h-[180px] after:w-full after:translate-x-1/3 after:bg-gradient-conic after:from-sky-200 after:via-blue-200 after:blur-2xl after:content-[''] before:dark:bg-gradient-to-br before:dark:from-transparent before:dark:to-blue-700 before:dark:opacity-10 after:dark:from-sky-900 after:dark:via-[#0141ff] after:dark:opacity-40 sm:before:w-[480px] sm:after:w-[240px] before:lg:h-[360px]">
-        <Image
-          className="relative dark:drop-shadow-[0_0_0.3rem_#ffffff70] dark:invert"
-          src="/next.svg"
-          alt="Next.js Logo"
-          width={180}
-          height={37}
-          priority
+    <main className="min-h-screen p-6 grid grid-cols-[220px_1fr] gap-6">
+      <aside className="space-y-4">
+        <h1 className="text-xl font-semibold">AppStore Moderation</h1>
+        <input
+          value={search}
+          onChange={(e) => {
+            setPage(0);
+            setSearch(e.target.value);
+          }}
+          placeholder="Search by name"
+          className="w-full border rounded px-3 py-2"
         />
-      </div>
-
-      <div className="mb-32 grid text-center lg:mb-0 lg:w-full lg:max-w-5xl lg:grid-cols-4 lg:text-left">
-        <a
-          href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-          className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30"
-          target="_blank"
-          rel="noopener noreferrer"
+        <select
+          value={status ?? ""}
+          onChange={(e) => {
+            setPage(0);
+            setStatus(e.target.value || undefined);
+          }}
+          className="w-full border rounded px-3 py-2"
         >
-          <h2 className="mb-3 text-2xl font-semibold">
-            Docs{" "}
-            <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">
-              -&gt;
-            </span>
-          </h2>
-          <p className="m-0 max-w-[30ch] text-sm opacity-50">
-            Find in-depth information about Next.js features and API.
-          </p>
-        </a>
-
-        <a
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <h2 className="mb-3 text-2xl font-semibold">
-            Learn{" "}
-            <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">
-              -&gt;
-            </span>
-          </h2>
-          <p className="m-0 max-w-[30ch] text-sm opacity-50">
-            Learn about Next.js in an interactive course with&nbsp;quizzes!
-          </p>
-        </a>
-
-        <a
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-          className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <h2 className="mb-3 text-2xl font-semibold">
-            Templates{" "}
-            <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">
-              -&gt;
-            </span>
-          </h2>
-          <p className="m-0 max-w-[30ch] text-sm opacity-50">
-            Explore starter templates for Next.js.
-          </p>
-        </a>
-
-        <a
-          href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-          className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <h2 className="mb-3 text-2xl font-semibold">
-            Deploy{" "}
-            <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">
-              -&gt;
-            </span>
-          </h2>
-          <p className="m-0 max-w-[30ch] text-balance text-sm opacity-50">
-            Instantly deploy your Next.js site to a shareable URL with Vercel.
-          </p>
-        </a>
-      </div>
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="flagged">Flagged</option>
+        </select>
+      </aside>
+      <section className="flex flex-col gap-4">
+        {isError && <div className="text-red-600">Failed to load apps.</div>}
+        <div style={{ height: 600, width: "100%" }}>
+          <DataGrid
+            rows={data?.data ?? []}
+            columns={columns}
+            getRowId={(r) => r.id}
+            loading={isLoading}
+            pagination
+            paginationMode="server"
+            rowCount={data?.total ?? 0}
+            pageSizeOptions={[5, 10, 20, 50]}
+            onPaginationModelChange={(model) => {
+              setPage(model.page);
+              setPageSize(model.pageSize);
+            }}
+            paginationModel={{ page, pageSize }}
+          />
+        </div>
+      </section>
     </main>
   );
 }
